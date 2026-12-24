@@ -57,7 +57,7 @@ def test_failed_ai_stops(store, monkeypatch, stage):
 
 def test_slack_timeout_and_resume_once(store, client, monkeypatch):
     post = Mock(side_effect=requests.Timeout())
-    monkeypatch.setenv("SLACK_WEBHOOK_URL", "https://example.invalid")
+    monkeypatch.setenv("SLACK_WEBHOOK_URL", "https://hooks.slack.com/" + "services/demo/demo/demo")
     monkeypatch.setattr(requests, "post", post)
     result = simulate(monkeypatch, risk="high")
     assert result["status"] == "pending_approval"

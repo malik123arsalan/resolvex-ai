@@ -17,3 +17,20 @@ jobs:
       - run: python -m pip install -r requirements.txt pytest==9.2.0
       - run: python -m pip check
       - run: python -m pytest -q
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exercise RLS in a disposable local PostgreSQL database
+        run: |
+          sudo systemctl start postgresql
+          sudo -u postgres createdb resolvex_ci
+          root=$(mktemp -d)
+          mkdir -p "$root/tests/postgres" "$root/supabase"
+          cp tests/postgres/demo_rls.sql "$root/tests/postgres/"
+          cp supabase/rls_public_demo.sql "$root/supabase/"
+          sudo chown -R postgres "$root"
+          sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d resolvex_ci -f "$root/tests/postgres/demo_rls.sql"

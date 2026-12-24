@@ -1,9 +1,7 @@
-import os
-
-import requests
 from langgraph.types import interrupt
 
-from agents.runtime import transition, log
+from agents.runtime import transition
+from agents.notifications import alert
 from agents.state import IncidentState
 
 
@@ -16,17 +14,7 @@ def notify_node(state: IncidentState) -> dict:
     # LangGraph replays a node from the beginning after interrupt. Keep network
     # side effects in a separate node and commit pending status before notifying.
     result = transition(state, "pending_approval")
-    url = os.getenv("SLACK_WEBHOOK_URL")
-    if url:
-        try:
-            message = (f"ResolveX simulation #{state['id']} needs approval "
-                       f"({state['risk_level']} risk). Review the plan in the dashboard.")
-            response = requests.post(url, json={"text": message}, timeout=(3, 5),
-                                     allow_redirects=False)
-            if response.status_code != 200:
-                log.warning("Notification declined for incident %s", state["id"])
-        except requests.RequestException:
-            log.warning("Notification unavailable for incident %s", state["id"])
+    alert(state)
     return result
 
 

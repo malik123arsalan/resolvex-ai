@@ -68,3 +68,11 @@ python -m streamlit run dashboard.py
 Built by **Arsalan Malik** as a hands-on portfolio project while learning agentic AI engineering — going from zero prior experience with FastAPI, LLM APIs, or agent frameworks to a deployed, end-to-end multi-agent system. Developed entirely in GitHub Codespaces.
 
 Connect: [LinkedIn](https://www.linkedin.com/in/arsalan-mustafa-malik/) · [GitHub](https://github.com/malik123arsalan)
+
+## Public demo access and notifications
+
+The manual [demo RLS script](supabase/rls_public_demo.sql) assumes every row and column in these two tables is intentionally public synthetic data. It keeps anonymous reads for the Streamlit demo and removes anonymous writes. For private data, use an authenticated dashboard and per-user policies instead. Do not run this script until the backend is using a dedicated server-only secret and server reads and writes have been verified. Never give the backend secret to the dashboard.
+
+The test job applies the script twice to a disposable PostgreSQL database. It checks dashboard reads, denied public changes and server writes. The workflow has no production database connection. Check your live grants and existing policies separately. RLS does not protect a public API using server credentials. Set operator authorization before giving a deployed backend privileged access.
+
+Slack only receives a simulated incident ID and risk. An HTTP 429 with a short valid Retry-After gets one retry. Timeouts are ambiguous and do not trigger resends. A notification failure never removes the incident from the review queue.
