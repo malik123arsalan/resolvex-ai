@@ -8,6 +8,7 @@ from agents import notifications
 
 @pytest.fixture
 def hook(monkeypatch):
+    monkeypatch.setenv("ENABLE_SLACK", "true")
     monkeypatch.setenv("SLACK_WEBHOOK_URL", "https://hooks.slack.com/" + "services/demo/demo/demo")
     monkeypatch.setattr(notifications.time, "sleep", Mock())
     post = Mock(return_value=Mock(status_code=200, text="ok"))

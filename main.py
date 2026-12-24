@@ -55,6 +55,8 @@ async def handle_service_errors(request: Request, call_next):
 
 def require_operator(x_operator_token: str | None = Header(default=None)):
     expected = os.getenv("OPERATOR_TOKEN")
+    if not expected and os.getenv("ALLOW_DEMO_WRITES", "false").lower() != "true":
+        raise HTTPException(403, "This demo is read-only.")
     if expected and not secrets.compare_digest((x_operator_token or "").encode(), expected.encode()):
         raise HTTPException(403, "Operator authorization required.")
 
@@ -79,7 +81,7 @@ def home():
 
 @app.get("/healthz")
 def health():
-    return {"status": "ok"}
+    return {"status": "ok", "version": os.getenv("RENDER_GIT_COMMIT", "")[:7]}
 
 
 @app.get("/readyz")

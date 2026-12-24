@@ -10,6 +10,8 @@ from agents.runtime import log
 
 
 def slack_url():
+    if os.getenv("ENABLE_SLACK", "false").lower() != "true":
+        return None
     url = os.getenv("SLACK_WEBHOOK_URL", "").strip()
     if not url:
         return None

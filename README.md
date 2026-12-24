@@ -37,10 +37,10 @@ Supply credentials through a local ignored environment file or the hosting provi
 | `SUPABASE_URL`, `SUPABASE_KEY` | Existing project with the two tables below. Use minimum necessary access for each service. |
 | `GROQ_API_KEY`, optional `GROQ_MODEL` | Backend inference. Default model is `openai/gpt-oss-120b`. |
 | `FASTAPI_BASE_URL` | Set to `http://127.0.0.1:8000` for local testing. The compatibility default is the existing Render API. |
-| `OPERATOR_TOKEN` | Backend write protection. Set before exposing writes publicly. If unset, the original open demo behavior remains. Reads are public. |
+| `OPERATOR_TOKEN` | Backend write protection. Set before exposing writes publicly. Writes are disabled by default. Use ALLOW_DEMO_WRITES=true only for isolated local tests. Reads are public. |
 | `REQUIRE_OPERATOR_TOKEN=true` | Show the operator input in Streamlit when write protection is configured. Use HTTPS for remote access. |
-| `SLACK_WEBHOOK_URL` | Optional. Omit outside a designated simulation channel. |
-| `ENABLE_HISTORY=false` | Skip ChromaDB queries and indexing on memory-constrained instances. Enabled by default. |
+| `SLACK_WEBHOOK_URL` | Disabled unless ENABLE_SLACK=true. Omit outside a designated simulation channel. |
+| `ENABLE_HISTORY=true` | Optional ChromaDB history requires requirements-history.txt. Off by default. |
 | `ENABLE_SIMULATION=false` | Pause new simulated incidents while keeping periodic recovery. |
 | `ENABLE_PIPELINE=false` | Disable all background work, including recovery. |
 | `CHECKPOINT_PATH`, `CHROMA_PATH` | Optional writable paths for SQLite and vector storage. Defaults are local to the service. |

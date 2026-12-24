@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 
-os.environ.update(ENABLE_PIPELINE="false", ENABLE_HISTORY="false",
+os.environ.update(ALLOW_DEMO_WRITES="true", ENABLE_PIPELINE="false", ENABLE_HISTORY="false",
                   CHECKPOINT_PATH=":memory:", PYTHON_DOTENV_DISABLED="1",
                   LANGSMITH_TRACING="false", LANGCHAIN_TRACING_V2="false")
 

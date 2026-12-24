@@ -76,6 +76,10 @@ def review(rows):
         if not row.get("thread_id"):
             st.warning("View only. This record has no workflow reference.")
             return
+        if (os.getenv("REQUIRE_OPERATOR_TOKEN", "false").lower() != "true"
+                and os.getenv("ALLOW_DEMO_WRITES", "false").lower() != "true"):
+            st.caption("Read-only demo · Decisions are reserved for operators")
+            return
         token = None
         if os.getenv("REQUIRE_OPERATOR_TOKEN", "false").lower() == "true":
             token = st.text_input("Operator token", type="password", key="operator_access")
@@ -142,7 +146,11 @@ def main():
         <div><small>Reported</small><strong>{reported:,}</strong></div>
         </section>""")
     st.caption("Simulation · Review queue across all dates · Other counts cover the latest 500 incidents · UTC")
-    queue, log, report = st.tabs([f"Review ({len(pending)})", "Incident log", "Reports"])
+    queue_name = f"Review ({len(pending)})"
+    if pending:
+        queue, log, report = st.tabs([queue_name, "Incident log", "Reports"])
+    else:
+        log, queue, report = st.tabs(["Incident log", queue_name, "Reports"])
     with queue:
         review(pending)
     with log:

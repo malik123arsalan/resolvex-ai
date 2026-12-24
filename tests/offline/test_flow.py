@@ -57,6 +57,7 @@ def test_failed_ai_stops(store, monkeypatch, stage):
 
 def test_slack_timeout_and_resume_once(store, client, monkeypatch):
     post = Mock(side_effect=requests.Timeout())
+    monkeypatch.setenv("ENABLE_SLACK", "true")
     monkeypatch.setenv("SLACK_WEBHOOK_URL", "https://hooks.slack.com/" + "services/demo/demo/demo")
     monkeypatch.setattr(requests, "post", post)
     result = simulate(monkeypatch, risk="high")
@@ -209,3 +210,14 @@ def test_outage_redaction(client, monkeypatch):
     response = client.get("/incidents")
     assert response.status_code == 503
     assert "private-provider-body" not in response.text
+
+
+def test_public_defaults(client, pending, monkeypatch):
+    monkeypatch.delenv("ALLOW_DEMO_WRITES")
+    monkeypatch.delenv("ENABLE_SLACK", raising=False)
+    monkeypatch.setenv("SLACK_WEBHOOK_URL", "https://hooks.slack.com/" + "services/demo/demo/demo")
+    from agents.notifications import slack_url
+    assert slack_url() is None
+    assert client.get("/incidents").status_code == 200
+    assert client.post("/incidents/42/approve").status_code == 403
+    assert pending["status"] == "pending_approval"

@@ -13,7 +13,7 @@ def collection():
 
 
 def lookup(query):
-    if os.getenv("ENABLE_HISTORY", "true").lower() != "true":
+    if os.getenv("ENABLE_HISTORY", "false").lower() != "true":
         return "History disabled."
     try:
         index = collection()
@@ -28,7 +28,7 @@ def lookup(query):
 
 
 def remember(incident_id, report):
-    if os.getenv("ENABLE_HISTORY", "true").lower() != "true":
+    if os.getenv("ENABLE_HISTORY", "false").lower() != "true":
         return
     try:
         collection().upsert(documents=[report.model_dump_json()],
