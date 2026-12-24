@@ -1,156 +1,156 @@
-from fastapi import FastAPI
-from pydantic import BaseModel
-from fastapi.middleware.cors import CORSMiddleware
-import os
-from dotenv import load_dotenv
-from supabase import create_client
-from graph import start_pipeline, graph
-from langgraph.types import Command
 import asyncio
+import os
+import secrets
+from contextlib import asynccontextmanager, suppress
+from typing import Literal
 
-app = FastAPI()
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from postgrest.exceptions import APIError
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-# Allow the Streamlit dashboard (a different domain) to call this API.
-# "*" allows every origin, which is fine for a demo project.
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],  
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-# Load secrets (Supabase, Groq, Slack) from the .env file
-load_dotenv()
-
-# Database client used by all endpoints below
-supabase_url = os.getenv("SUPABASE_URL")
-supabase_key = os.getenv("SUPABASE_KEY")
-supabase = create_client(supabase_url, supabase_key)
+from agents.runtime import db, log, StateConflict
+from graph import start_pipeline, decide, incident_lock
+from desk import review_version
 
 
-# ---------------------------------------------------------------
-# Request validation
-# ---------------------------------------------------------------
+@asynccontextmanager
+async def lifespan(app):
+    worker = None
+    if os.getenv("ENABLE_PIPELINE", "true").lower() == "true":
+        worker = asyncio.create_task(start_pipeline())
+    try:
+        yield
+    finally:
+        if worker:
+            worker.cancel()
+            with suppress(asyncio.CancelledError):
+                await worker
 
-# Shape of the data expected by POST /incidents
+
+app = FastAPI(lifespan=lifespan)
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_input(request, error):
+    return JSONResponse({"error": "Check the incident ID, severity and required fields."}, 422)
+
+
+@app.exception_handler(HTTPException)
+async def api_error(request, error):
+    return JSONResponse({"error": error.detail}, error.status_code)
+
+
+@app.middleware("http")
+async def handle_service_errors(request: Request, call_next):
+    try:
+        return await call_next(request)
+    except StateConflict:
+        return JSONResponse({"error": "Incident changed. Refresh before deciding."}, 409)
+    except Exception as exc:
+        log.warning("Request failed (%s)", type(exc).__name__)
+        return JSONResponse({"error": "Service unavailable. Refresh to check the current status."}, 503)
+
+
+def require_operator(x_operator_token: str | None = Header(default=None)):
+    expected = os.getenv("OPERATOR_TOKEN")
+    if expected and not secrets.compare_digest((x_operator_token or "").encode(), expected.encode()):
+        raise HTTPException(403, "Operator authorization required.")
+
+
 class Incident(BaseModel):
-    id: int
-    problem_type: str
-    problem_detail: str
-    severity: str
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    id: int = Field(gt=0, le=2147483647, strict=True)
+    problem_type: str = Field(min_length=1, max_length=100)
+    problem_detail: str = Field(min_length=1, max_length=4000)
+    severity: Literal["low", "medium", "high"]
+
+    @field_validator("severity", mode="before")
+    @classmethod
+    def normalize(cls, value):
+        return value.strip().lower() if isinstance(value, str) else value
 
 
-# ---------------------------------------------------------------
-# Startup
-# ---------------------------------------------------------------
-
-# Runs once when the server starts: first recover any stuck incidents,
-# then start the monitoring pipeline in the background
-@app.on_event("startup")
-async def startup_event():
-    resume_incomplete_incidents()
-    asyncio.create_task(start_pipeline())
-
-
-# Crash recovery: if the server restarted in the middle of an incident,
-# continue it from its last saved LangGraph checkpoint
-def resume_incomplete_incidents():
-    # Incidents in these statuses are finished, so they are skipped
-    TERMINAL_STATUSES = ["reported", "rejected", "detective_failed", "planning_failed"]
-    response = supabase.table("incident_log").select("*").execute()
-
-    for incident in response.data:
-        # Only incidents with a thread_id can be resumed
-        if incident["status"] not in TERMINAL_STATUSES and incident.get("thread_id"):
-            print(f"Resuming incomplete incident {incident['id']} (was stuck at '{incident['status']}')")
-            config = {"configurable": {"thread_id": incident["thread_id"]}}
-            try:
-                # None dene se graph apne last saved checkpoint se aage chalega
-                graph.invoke(None, config=config)
-            except Exception as e:
-                print(f"ERROR resuming incident {incident['id']}: {e}")
-
-
-# ---------------------------------------------------------------
-# Basic incident endpoints
-# ---------------------------------------------------------------
-
-# Health check, used to confirm the API is alive
 @app.get("/")
 def home():
     return {"message": "ResolveX API is live and working"}
 
 
-# Add an incident manually (the monitoring agent normally does this automatically)
-@app.post("/incidents")
+@app.get("/healthz")
+def health():
+    return {"status": "ok"}
+
+
+@app.get("/readyz")
+def ready():
+    if not all(os.getenv(key) for key in ("SUPABASE_URL", "SUPABASE_KEY", "GROQ_API_KEY")):
+        raise HTTPException(503, "Service configuration incomplete.")
+    db().table("incident_log").select("id,status,thread_id").limit(1).execute()
+    db().table("incident_reports").select("incident_id").limit(1).execute()
+    return {"status": "ready"}
+
+
+@app.post("/incidents", dependencies=[Depends(require_operator)])
 def create_incident(incident: Incident):
-    response = supabase.table("incident_log").insert({
-        "id": incident.id,
-        "problem_type": incident.problem_type,
-        "problem_detail": incident.problem_detail,
-        "severity": incident.severity
-    }).execute()
+    try:
+        response = db().table("incident_log").insert(incident.model_dump()).execute()
+    except APIError as exc:
+        if exc.code == "23505":
+            raise HTTPException(409, "Incident ID already exists.") from None
+        raise
+    if not response.data:
+        raise HTTPException(503, "Insert not confirmed. Check the incident before retrying.")
     return {"message": "Incident added successfully", "data": response.data}
 
 
-# Return every incident
 @app.get("/incidents")
 def get_all_incidents():
-    response = supabase.table("incident_log").select("*").execute()
-    return response.data
+    return db().table("incident_log").select("*").order("created_at", desc=True).execute().data
 
 
-# Return one incident by its ID
 @app.get("/incidents/{incident_id}")
 def get_incident_by_id(incident_id: int):
-    response = supabase.table("incident_log").select("*").eq("id", incident_id).execute()
-
-    if len(response.data) == 0:
-        return {"error": "Incident not found"}
-
-    return response.data
+    rows = db().table("incident_log").select("*").eq("id", incident_id).execute().data
+    if not rows:
+        raise HTTPException(404, "Incident not found.")
+    return rows
 
 
-# ---------------------------------------------------------------
-# Human approval endpoints
-# ---------------------------------------------------------------
+def record_decision(incident_id, decision, version):
+    with incident_lock(incident_id):
+        row = get_incident_by_id(incident_id)[0]
+        if row.get("status") != "pending_approval" or not row.get("thread_id"):
+            raise StateConflict()
+        if version and version != review_version(row):
+            raise StateConflict()
+        if decision == "approve" and (not row.get("fix_plan") or
+                                      row.get("risk_level") not in {"low", "medium", "high"}):
+            raise HTTPException(409, "No valid plan to approve.")
+        try:
+            result = decide(row, decision)
+        except StateConflict:
+            raise
+        except Exception:
+            current = get_incident_by_id(incident_id)[0]
+            if decision == "approve" and current["status"] in {"approved_resolved", "reported"}:
+                return JSONResponse({"message": "Approval saved. Refresh to check the report.",
+                                     "status": current["status"]}, 202)
+            if decision == "reject" and current["status"] == "rejected":
+                return {"message": "Incident rejected", "status": "rejected"}
+            raise
+        expected = "reported" if decision == "approve" else "rejected"
+        if result.get("status") != expected:
+            raise StateConflict()
+        return {"message": "Incident approved" if decision == "approve" else "Incident rejected",
+                "state": result}
 
-# Look up the LangGraph thread that belongs to an incident.
-# Returns None if the incident has no thread_id (legacy data).
-def get_thread_id(incident_id: int):
-    response = supabase.table("incident_log").select("thread_id").eq("id", incident_id).execute()
-    if not response.data or not response.data[0].get("thread_id"):
-        return None
-    return response.data[0]["thread_id"]
+
+@app.post("/incidents/{incident_id}/approve", dependencies=[Depends(require_operator)])
+def approve(incident_id: int, x_plan_version: str | None = Header(default=None)):
+    return record_decision(incident_id, "approve", x_plan_version)
 
 
-# Called by the dashboard's Approve button.
-# Resumes the paused graph with the answer "approve".
-@app.post("/incidents/{incident_id}/approve")
-def approve(incident_id: int):
-    thread_id = get_thread_id(incident_id)
-    if not thread_id:
-        return {"error": "No pending approval found for this incident"}
-
-    config = {"configurable": {"thread_id": thread_id}}
-    try:
-        result = graph.invoke(Command(resume="approve"), config=config)
-        return {"message": "Incident approved", "state": result}
-    except Exception as e:
-        return {"error": f"Failed to resume graph: {e}"}
-
-
-# Called by the dashboard's Reject button.
-# Same flow as approve, but resumes the graph with "reject".
-@app.post("/incidents/{incident_id}/reject")
-def reject(incident_id: int):
-    thread_id = get_thread_id(incident_id)
-    if not thread_id:
-        return {"error": "No pending approval found for this incident"}
-
-    config = {"configurable": {"thread_id": thread_id}}
-    try:
-        result = graph.invoke(Command(resume="reject"), config=config)
-        return {"message": "Incident rejected", "state": result}
-    except Exception as e:
-        return {"error": f"Failed to resume graph: {e}"}
+@app.post("/incidents/{incident_id}/reject", dependencies=[Depends(require_operator)])
+def reject(incident_id: int, x_plan_version: str | None = Header(default=None)):
+    return record_decision(incident_id, "reject", x_plan_version)

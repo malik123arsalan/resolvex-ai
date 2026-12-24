@@ -1,119 +1,67 @@
 # 🤖 ResolveX AI
 
-**An autonomous DevOps incident detection and resolution system** — powered by a multi-agent LangGraph pipeline with human-in-the-loop approval for risky fixes.
+**A DevOps incident-response simulation** — powered by a multi-agent LangGraph pipeline with human-in-the-loop approval for risky fixes.
 
 🔗 **Live Dashboard:** [resolvex-ai.streamlit.app](https://malik123arsalan-resolvex-ai-dashboard-2yp3db.streamlit.app/)
 🔗 **Backend API:** [resolvex-ai-backend.onrender.com](https://resolvex-ai-backend.onrender.com)
 
-> Note: the backend runs on Render's free tier, which sleeps after 15 minutes of inactivity. The first request after a period of inactivity may take 30–50 seconds to respond while the server wakes up.
+## Workflow and safeguards
 
----
+ResolveX generates synthetic incidents and simulates decisions through status changes. It does not execute infrastructure commands or verify that a service recovered. The live links above refer to the existing deployment. A feature branch does not update those services.
 
-## 📖 What It Does
+1. Monitoring samples latency, CPU, memory, disk or database symptoms. Processing starts only after Supabase confirms the insert.
+2. The detective proposes a hypothesis and checks. Deployment history, rollback availability and actual logs are unknown unless connected. Historical reports are examples from other simulations.
+3. Planning proposes a fix. The model gets up to two tool rounds and one correction for invalid structured output. Only a low-risk plan for a low-severity incident with model confidence of at least 0.8 qualifies for simulated auto-resolution. A conservative keyword check routes some disruptive changes to review. Model confidence is self-reported, not calibrated.
+4. Other plans wait for an operator. A failed Slack notification leaves the review queue available. Decisions compare the incident, workflow, status and plan before updating. Missing SQLite files can be recovered from the saved pending row.
+5. Reporting saves a summary or falls back to stored facts if the model fails. A failed report write leaves the decision intact for recovery. Optional ChromaDB indexing happens after reporting.
 
-ResolveX AI simulates a real DevOps incident-response workflow, end-to-end:
+The dashboard lists the latest 500 incidents and 500 reports. Its separate review queue pages through pending incidents across all dates. Legacy records without a workflow reference are view-only.
 
-1. **Detects** anomalies (spiking response times, memory leaks, CPU spikes, disk space issues, connection failures)
-2. **Investigates** the root cause using an LLM that dynamically decides which tools to call — not a fixed script
-3. **Plans** a fix and assesses its risk level
-4. **Routes for human approval** if the risk is medium or high; low-risk fixes are auto-applied
-5. **Writes a post-incident report** and feeds it back into its own knowledge base, so future investigations can reference past cases
+## Local checks
 
-The goal was to build a system that's genuinely **agentic** — the LLM decides what to investigate and what tools to use, rather than following a hardcoded sequence — and to demonstrate that end-to-end with a real, deployed product.
+Use Python 3.12 in a virtual environment.
 
----
-
-## 🧠 The Five Agents
-
-| Agent | Responsibility |
-|---|---|
-| **Monitoring** | Continuously watches for anomalies and logs incidents |
-| **Detective** | Investigates root cause using tool-calling (past-incident search, deployment checks, log inspection) in a ReAct-style reasoning loop |
-| **Planning** | Proposes a fix and assigns a risk level, using its own set of tools (rollback checks, downtime estimates, similar-fix search) |
-| **Human Approval** | Auto-applies low-risk fixes; pauses medium/high-risk fixes for human review via Slack + dashboard |
-| **Report** | Writes a structured post-incident report and stores it for future reference |
-
-All five are orchestrated as nodes in a single **LangGraph** state machine, with conditional routing, checkpointing, and crash recovery.
-
----
-
-## 🕸️ Orchestration Graph
-
-![LangGraph orchestration diagram](graph_diagram.png)
-
-The graph shows the structural flow of one incident's lifecycle — detection through to resolution or human rejection. What it doesn't show (and what makes this system agentic rather than a fixed pipeline) is the dynamic tool-calling happening *inside* the Detective and Planning nodes, where the LLM decides which tools to invoke and in what order, varying per incident.
-
----
-
-## 🛠️ Tech Stack
-
-| Layer | Technology |
-|---|---|
-| Orchestration | LangGraph (StateGraph, conditional edges, `interrupt()`, `SqliteSaver` checkpointing) |
-| Backend | FastAPI, deployed on Render |
-| Frontend / Dashboard | Streamlit, deployed on Streamlit Community Cloud |
-| LLM | Groq (`openai/gpt-oss-120b`), with real tool-calling |
-| Database | Supabase (PostgreSQL) |
-| Vector Store | ChromaDB — used for root-cause retrieval and self-improving case history |
-| Notifications | Slack Incoming Webhooks |
-| Validation | Pydantic |
-
----
-
-## 📊 Dashboard Features
-
-- Live incident metrics (detected, analyzed, pending approval, reported, rejected)
-- Full incident table with color-coded status and severity
-- Incident detail view — root cause, fix plan, and risk level per incident
-- Post-incident report viewer
-- One-click **Approve / Reject** for pending incidents, calling the FastAPI backend directly
-
----
-
-## 🔑 Key Design Decisions
-
-- **Medium and high risk are both routed to human approval** — a safety-first choice, since the cost of an unnecessary approval step is far lower than the cost of an unreviewed risky fix reaching production.
-- **Severity and risk are independent concepts.** Severity (how bad the problem is) is set by Monitoring; risk (how risky the fix is to apply) is set by Planning. A low-severity issue can still have a high-risk fix.
-- **ChromaDB only stores fully-resolved incidents** — so the knowledge base used for future root-cause retrieval only contains cases with a confirmed outcome, not half-finished investigations.
-- **Every failure path updates Supabase explicitly.** Early versions of this system had a bug where an agent's `except` block updated only the in-memory graph state, not the database — leaving incidents silently "stuck" with no visible failure status. Every error path now writes its status back to Supabase.
-
----
-
-## 🚀 Running It Locally
-
-```bash
-git clone https://github.com/malik123arsalan/resolvex-ai.git
-cd resolvex-ai
-pip install -r requirements.txt
+```sh
+python -m pip install -r requirements.txt pytest==9.2.0
+python -m pytest -q
 ```
 
-Create a `.env` file with:
+The default test suite lives in `tests/offline`. It uses real LangGraph execution with temporary SQLite and stubbed external services. Older scripts directly under `tests/` are manual experiments that can contact external services. Do not run those against production data.
+
+## Running the simulation
+
+Supply credentials through a local ignored environment file or the hosting provider’s secret settings. Never commit credentials, checkpoints or incident data. Use a separate Supabase project and point the dashboard at a local API when developing.
+
+| Setting | Purpose |
+| --- | --- |
+| `SUPABASE_URL`, `SUPABASE_KEY` | Existing project with the two tables below. Use minimum necessary access for each service. |
+| `GROQ_API_KEY`, optional `GROQ_MODEL` | Backend inference. Default model is `openai/gpt-oss-120b`. |
+| `FASTAPI_BASE_URL` | Set to `http://127.0.0.1:8000` for local testing. The compatibility default is the existing Render API. |
+| `OPERATOR_TOKEN` | Backend write protection. Set before exposing writes publicly. If unset, the original open demo behavior remains. Reads are public. |
+| `REQUIRE_OPERATOR_TOKEN=true` | Show the operator input in Streamlit when write protection is configured. Use HTTPS for remote access. |
+| `SLACK_WEBHOOK_URL` | Optional. Omit outside a designated simulation channel. |
+| `ENABLE_HISTORY=false` | Skip ChromaDB queries and indexing on memory-constrained instances. Enabled by default. |
+| `ENABLE_SIMULATION=false` | Pause new simulated incidents while keeping periodic recovery. |
+| `ENABLE_PIPELINE=false` | Disable all background work, including recovery. |
+| `CHECKPOINT_PATH`, `CHROMA_PATH` | Optional writable paths for SQLite and vector storage. Defaults are local to the service. |
+
+Use the existing Supabase schema. The backend needs insert, select and update access to `incident_log` with unique integer `id`, `thread_id`, `created_at`, `status`, `problem_type`, `problem_detail`, `severity`, `root_cause`, `fix_plan` and `risk_level`. Reports use `incident_reports` with `incident_id`, `created_at`, `summary`, `root_cause_recap`, `fix_applied`, `outcome` and `additional_notes`. Check for duplicates before adding a unique constraint on report incident IDs. No schema changes run automatically.
+
+```sh
+python -m uvicorn main:app --host 127.0.0.1 --port 8000
+# In a second terminal with the dashboard settings above
+python -m streamlit run dashboard.py
 ```
-SUPABASE_URL=
-SUPABASE_KEY=
-GROQ_API_KEY=
-SLACK_WEBHOOK_URL=
-```
 
-Run the backend and dashboard in two separate terminals:
-```bash
-uvicorn main:app --reload --host 0.0.0.0 --port 8000
-streamlit run dashboard.py
-```
+## Render verification for a future release
 
----
-
-## 🗺️ Roadmap
-
-- [x] Five-agent pipeline with real LLM tool-calling
-- [x] LangGraph orchestration with human-in-the-loop approval
-- [x] Crash recovery and restart-safe checkpointing
-- [x] Streamlit dashboard with live approve/reject
-- [x] Deployed (Render + Streamlit Community Cloud)
-- [ ] Chaos engineering test suite
-- [ ] Automated test coverage (`pytest`)
-
----
+- Run one backend worker and one replica. Recovery and approval locks are process-local. The application also checks state transitions in Supabase. Avoid overlapping deployments writing to the same tables.
+- Build with `python -m pip install -r requirements.txt`. Start with `python -m uvicorn main:app --host 0.0.0.0 --port $PORT`.
+- Check `GET /healthz` for liveness. `GET /readyz` checks required settings and database reads, without calling Groq or Slack. Neither proves inference quality.
+- Use staging to verify an approval, rejection, restart, report and notification. Check that a duplicate decision returns 409. The dashboard and backend should be released together.
+- An accepted approval with report work outstanding returns 202. Refresh before retrying a timed-out request. Recovery scans up to 50 active rows per pass. Check malformed rows and persistent provider failures in logs. AI stage failures are terminal to avoid retry loops.
+- The existing `POST /incidents` endpoint logs operator-supplied records only. It does not start a paid model run. Simulations use the LangGraph monitoring entry point.
+- Local storage may disappear on a redeploy. Recovery uses the saved Supabase state. Missing confidence during recovery results in human review. Historical embeddings require persistent storage.
 
 ## 👤 About This Project
 

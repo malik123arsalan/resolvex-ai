@@ -1,0 +1,39 @@
+[data-testid="stMainBlockContainer"] {max-width: 1120px; padding: 4rem 2rem 3rem;}
+[data-testid="stVerticalBlockBorderWrapper"] {background: #fff;}
+.brand {font-size: 26px; font-weight: 500; line-height: 40px; color: #175f59;}
+.brand span {color: #182d3c; font-weight: 600;}
+.brand em {font-size: 16px; font-style: normal; color: #496073; margin-left: 12px;
+           padding-left: 16px; border-left: 1px solid #bcc9d0;}
+.overview {display:grid; grid-template-columns: repeat(4,1fr); background: #172e3d;
+           color: #fff; border-radius: 12px; padding: 24px 0;}
+.overview div {padding: 0 24px; border-left: 1px solid #405464;}
+.overview div:first-child {border: 0;}
+.overview small {color: #d5e0e4; font-size: 14px;}
+.overview strong {display:block; font-variant-numeric:tabular-nums; font-size: 32px; line-height:40px; font-weight:500;}
+.attention strong, .attention small {color: #ffce7b;}
+.case {display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:8px;
+       font-size:22px; font-weight:600; overflow-wrap:anywhere;}
+.ref {font-family:monospace; color:#245e5b; font-weight:500; margin-right:8px;}
+.case small {font-size:14px; color:#506575; font-weight:400;}
+ol.trail {display:flex; gap:4px; list-style:none; margin:20px 0 0; padding:0;}
+ol.trail li {flex:1; font-size:14px; padding:8px 0 0; margin:0; border-top:4px solid #ccd6db;
+             color:#506575; overflow-wrap:anywhere;}
+ol.trail li.done, ol.trail li.current {color:#165a54; border-color:#27746a;}
+ol.trail li.waiting {color:#854807; border-color:#d58a1b;}
+ol.trail li.failed {color:#963e36; border-color:#ad463d;}
+ol.trail li[aria-current] {font-weight:600;}
+.detail {display:grid; grid-template-columns: 180px 1fr; gap:12px; padding:12px 0 4px;
+         border-top:1px solid #dce4e8; overflow-wrap:anywhere;}
+.detail b {font-size:14px; font-weight:600; color:#425968;}
+.detail p {font-size:16px; line-height:1.55; margin:0; white-space:pre-wrap;}
+@media(max-width:680px){
+ [data-testid="stMainBlockContainer"] {padding: 3.5rem 1rem 2rem;}
+ .brand {font-size:22px;} .brand em {font-size:14px; padding-left:8px; margin-left:4px;}
+ .overview {grid-template-columns:1fr 1fr; row-gap:16px; padding:16px 0;}
+ .overview div {padding:0 12px;} .overview div:nth-child(3){border:0;}
+ .overview small {font-size:13px;} .overview strong {font-size:26px;line-height:32px;}
+ .detail {display:block;} .detail p {margin-top:4px;}
+ ol.trail {flex-direction:column; gap:2px;}
+ ol.trail li {border-top:0; border-left-style:solid; border-left-width:4px; padding:0 8px; font-size:13px;}
+ .case {font-size:18px;}
+}

@@ -1,24 +1,11 @@
 import random
-import asyncio
-import os
-from dotenv import load_dotenv
-from supabase import create_client
+
+from postgrest.exceptions import APIError
+
+from agents.runtime import db
 from agents.state import IncidentState
 
-# Load secrets (Supabase URL and key) from the .env file
-load_dotenv()
 
-# Create one Supabase client that this file uses to talk to the database
-supabase_url = os.getenv("SUPABASE_URL")
-supabase_key = os.getenv("SUPABASE_KEY")
-supabase = create_client(supabase_url, supabase_key)
-
-
-# ---------------------------------------------------------------
-# Incident generators
-# Each function simulates one type of problem. In a real system,
-# this data would come from a monitoring tool like Prometheus.
-# ---------------------------------------------------------------
 def generate_response_time_incident():
     # Pick a slow response time between 1000ms and 4000ms
     value = random.randint(1000, 4000)
@@ -92,37 +79,17 @@ def generate_incident():
     return generator()
 
 
-# ---------------------------------------------------------------
-# LangGraph node
-# This is the first step of the graph. It receives the shared state
-# and returns only the fields it wants to update.
-# ---------------------------------------------------------------
 def monitoring_node(state: IncidentState) -> dict:
-    # Create a new incident and give it a random ID
     incident = generate_incident()
-    incident_id = random.randint(10000, 99999)
-
-# Save the incident in the database.
-# The thread_id links this row to the graph run, so the dashboard
-# can resume the correct paused run when a human approves or rejects.
-    try:
-        supabase.table("incident_log").insert({
-            "id": incident_id,
-            "problem_type": incident["problem_type"],
-            "problem_detail": incident["problem_detail"],
-            "severity": incident["severity"],
-            "thread_id": state.get("thread_id")   
-        }).execute()
-    except Exception as e:
-        # If saving fails, we only print the error and let the graph continue
-        print(f"ERROR logging incident: {e}")
-
-# Update the shared state so the next agent (Detective) can start.
-# Status "detected" marks the beginning of the incident lifecycle.
-    return {
-        "id": incident_id,
-        "problem_type": incident["problem_type"],
-        "problem_detail": incident["problem_detail"],
-        "severity": incident["severity"],
-        "status": "detected"
-    }
+    # Retry only a confirmed uniqueness conflict, never an ambiguous network failure.
+    for attempt in range(3):
+        row = dict(incident, id=random.randint(10000, 99999),
+                   thread_id=state["thread_id"], status="detected")
+        try:
+            result = db().table("incident_log").insert(row).execute()
+            if not result.data:
+                raise RuntimeError("Incident insert was not confirmed")
+            return row
+        except APIError as exc:
+            if exc.code != "23505" or attempt == 2:
+                raise
